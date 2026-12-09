@@ -34,9 +34,31 @@ from pathlib import Path
 _PASSTHROUGH = frozenset({
     "model_config", "chip_config", "topology_config", "phase", "mtp_mode",
     "num_ranks", "tp_size", "ep_size", "pp_size", "dp_size", "batch_size",
-    "seq_len", "cache_len", "output_length", "num_speculative_tokens",
+    "seq_len", "cache_len", "output_length", "mtp_model_depth", "mtp_draft_tokens",
     "mtp_ratio", "analysis_only",
 })
+
+
+def _specdec_knobs(candidate: dict) -> list[str]:
+    """投机解码候选键 → simulate.py 的 MTP 参数组合。
+
+    num_speculative_tokens=k 映射为 analytical MTP + mtp_draft_tokens=k;
+    Ascend 联合 EP 要求 ep_size == tp_size * dp_size,未显式给时自动联动。
+    """
+    argv: list[str] = []
+    k = candidate.get("num_speculative_tokens")
+    if isinstance(k, int) and k > 0:
+        argv += ["--mtp_mode", "analytical", "--mtp_draft_tokens", str(k),
+                 "--mtp_model_depth", str(candidate.get("mtp_model_depth", 1))]
+        if "mtp_ratio" not in candidate:
+            argv += ["--mtp_ratio", str(candidate.get("acceptance_rate", 0.5))]
+    tp = candidate.get("tp_size", 1)
+    dp = candidate.get("dp_size", 1)
+    if "ep_size" not in candidate and tp * dp > 1:
+        argv += ["--ep_size", str(tp * dp)]
+    if "num_ranks" not in candidate:
+        argv += ["--num_ranks", str(tp * dp)]
+    return argv
 
 
 def build_argv(candidate: dict, output_dir: str) -> list[str]:
@@ -46,7 +68,7 @@ def build_argv(candidate: dict, output_dir: str) -> list[str]:
     for key in _PASSTHROUGH:
         if key in candidate:
             argv += [f"--{key}", str(candidate[key])]
-    return argv
+    return argv + _specdec_knobs(candidate)
 
 
 def main() -> int:
@@ -60,11 +82,13 @@ def main() -> int:
     from mindie_rsi_specdec.rsi_simulation import normalize
 
     with tempfile.TemporaryDirectory(prefix="rsi-sim-") as out_dir:
+        simulator = Path(os.environ.get("SIMULATE", "simulate.py")).resolve()
         try:
             proc = subprocess.run(
                 build_argv(candidate, out_dir),
                 capture_output=True, text=True,
                 timeout=float(os.environ.get("SIM_TIMEOUT_S", "600")),
+                cwd=str(simulator.parent),  # 配置名(如 950_dt)按仓库相对路径解析
             )
         except (subprocess.TimeoutExpired, OSError) as exc:
             json.dump({"status": "pending", "reason": f"simulator_infra:{type(exc).__name__}"},
@@ -77,6 +101,8 @@ def main() -> int:
             pass
         receipt = normalize(stdout_json if isinstance(stdout_json, dict) else {},
                             {"simulation_output_dir": out_dir, **payload})
+        if not receipt.get("metrics"):
+            receipt["simulator_stderr_tail"] = proc.stderr.strip()[-400:]
     json.dump(receipt, sys.stdout)
     return 0
 
