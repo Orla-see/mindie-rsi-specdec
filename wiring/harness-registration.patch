@@ -1,0 +1,93 @@
+From 22cf19aa359877ec86750ed9c3f23de0f0f00d23 Mon Sep 17 00:00:00 2001
+From: Moretti_Zaria <2821161247@qq.com>
+Date: Wed, 9 Dec 2026 19:36:08 +0800
+Subject: [PATCH] feat(components): register external mindie-rsi-specdec
+ components
+
+Register rsi_plan / rsi_autotune as standard components resolved from the
+external mindie-rsi-specdec distribution (same dispatch pattern as
+sim -> mindie-sim), expose the two MCP tools, and route their stdout
+through the component output path. Selftest coverage stays with the
+external repo so the substrate itself remains zero-dependency.
+
+Supersedes the in-tree implementation from #12/#13, now hosted at
+Orla-see/mindie-rsi-specdec.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ mindie_harness/component_commands.py    | 2 ++
+ mindie_harness/mcp/gateway.py           | 2 ++
+ mindie_harness/mcp/gateway_dispatch.py  | 4 ++--
+ tests/tier0/test_substrate_extension.py | 5 ++++-
+ 4 files changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/mindie_harness/component_commands.py b/mindie_harness/component_commands.py
+index 6583dec..8f63619 100644
+--- a/mindie_harness/component_commands.py
++++ b/mindie_harness/component_commands.py
+@@ -38,6 +38,8 @@ STANDARD_COMPONENT_COMMANDS: dict[str, tuple[str, str]] = {
+     "debugger": ("mindie-debugger", "mindie_debugger.cli"),
+     "rsi_loop": ("mindie-harness", "mindie_harness.rsi.rsi_loop"),
+     "experiment_ledger": ("mindie-harness", "mindie_harness.rsi.experiment_ledger"),
++    "rsi_plan": ("mindie-rsi-specdec", "mindie_rsi_specdec.rsi_plan"),
++    "rsi_autotune": ("mindie-rsi-specdec", "mindie_rsi_specdec.rsi_autotune"),
+ }
+ COMPONENT_MODULES: dict[str, str] = {
+     key: module for key, (_package, module) in STANDARD_COMPONENT_COMMANDS.items()
+diff --git a/mindie_harness/mcp/gateway.py b/mindie_harness/mcp/gateway.py
+index 86362e0..780087b 100644
+--- a/mindie_harness/mcp/gateway.py
++++ b/mindie_harness/mcp/gateway.py
+@@ -233,6 +233,8 @@ def _component_tools() -> list[dict[str, Any]]:
+         _tool("debugger", "Run the bound MindIE debugger CLI.", debugger_props),
+         _tool("rsi_loop", "Run the bound RSI experiment loop CLI.", rsi_props),
+         _tool("experiment_ledger", "Run the bound RSI experiment ledger CLI.", rsi_props),
++        _tool("rsi_plan", "Validate or render a natural-language RSI plan.", rsi_props),
++        _tool("rsi_autotune", "Run the bounded natural-language RSI candidate loop.", rsi_props),
+         {
+             **_tool("diagnostics_status", "Read local diagnostics status.", diag_status_props),
+             "annotations": {"readOnlyHint": True},
+diff --git a/mindie_harness/mcp/gateway_dispatch.py b/mindie_harness/mcp/gateway_dispatch.py
+index f7ff75c..567a5dc 100644
+--- a/mindie_harness/mcp/gateway_dispatch.py
++++ b/mindie_harness/mcp/gateway_dispatch.py
+@@ -194,7 +194,7 @@ def run_component_tool(
+         extra = ["--json", "servers"]
+     mod_name = COMPONENT_MODULES.get(name)
+     if (
+-        name in {"rsi_loop", "experiment_ledger"}
++        name in {"rsi_loop", "experiment_ledger", "rsi_plan", "rsi_autotune"}
+         and mod_name is not None
+         and len(base) >= 3
+         and base[-2:] == ["-m", mod_name]
+@@ -268,7 +268,7 @@ def run_component_tool(
+         "elapsed_ms": outcome.elapsed_ms,
+     }
+     receipt_warning: str | None = None
+-    if name in {"rsi_loop", "experiment_ledger"} and (outcome.stdout or "").strip():
++    if name in {"rsi_loop", "experiment_ledger", "rsi_plan", "rsi_autotune"} and (outcome.stdout or "").strip():
+         try:
+             parsed_rsi = json.loads((outcome.stdout or "").strip())
+             if isinstance(parsed_rsi, Mapping):
+diff --git a/tests/tier0/test_substrate_extension.py b/tests/tier0/test_substrate_extension.py
+index 517e7b9..256668a 100644
+--- a/tests/tier0/test_substrate_extension.py
++++ b/tests/tier0/test_substrate_extension.py
+@@ -195,10 +195,13 @@ def test_gateway_identity_surfaces_and_rebind(tmp_path: Path) -> None:
+     tools = adapter.mcp_tools("tools", profile)
+     names = [tool["name"] for tool in tools]
+     assert names[:2] == ["mindie_status", "mindie_doctor"]
+-    assert "knowledge_query" in names and len(tools) == 16
++    assert "knowledge_query" in names and len(tools) == 18
+     assert "rsi_loop" in names and "experiment_ledger" in names
++    assert "rsi_plan" in names and "rsi_autotune" in names
+     assert COMPONENT_MODULES["rsi_loop"] == "mindie_harness.rsi.rsi_loop"
+     assert COMPONENT_MODULES["experiment_ledger"] == "mindie_harness.rsi.experiment_ledger"
++    assert COMPONENT_MODULES["rsi_plan"] == "mindie_rsi_specdec.rsi_plan"
++    assert COMPONENT_MODULES["rsi_autotune"] == "mindie_rsi_specdec.rsi_autotune"
+     assert [tool["name"] for tool in adapter.mcp_tools("components", profile)][-1] == "diagnostics_bundle"
+     assert adapter.extract_session_identity({"params": {"_meta": {"threadId": "t-1"}}}, {}) == "t-1"
+     assert adapter.extract_session_identity({}, {"KIMI_SESSION_ID": "k-1"}) == "k-1"
+-- 
+2.33.0
+
