@@ -9,21 +9,27 @@ from typing import Any, Mapping
 
 METRIC_ALIASES = {
     "throughput_tokens_s": ("throughput_tokens_s", "throughput", "tokens_per_s"),
-    "ttft_s": ("ttft_s", "ttft", "ttft_ms"),
-    "tpot_s": ("tpot_s", "tpot", "decode_s_per_token", "decode_ms"),
+    "ttft_s": ("ttft_s", "ttft", "ttft_ms", "ttft_us", "ttft_ns", "TTFT"),
+    "tpot_s": ("tpot_s", "tpot", "decode_s_per_token", "decode_ms", "decode_us",
+               "tpot_us", "tpot_ns", "TPOT"),
     "prefill_s": ("prefill_s", "prefill", "prefill_ms"),
     "decode_s": ("decode_s", "decode", "decode_ms"),
     "hbm_peak_gb": ("hbm_peak_gb", "peak_hbm_gb", "memory_peak_gb", "hbm_gb"),
 }
 
 
-def _number(value: Any, *, milliseconds: bool = False) -> float | None:
+_UNIT_DIVISORS = {"_ms": 1_000.0, "_us": 1_000_000.0, "_ns": 1_000_000_000.0}
+_FORCED_UNITS = {"TTFT": "_ns", "TPOT": "_ns"}  # llm-hardware-simulator 大写键为纳秒
+
+
+def _number(value: Any, *, unit: str | None = None) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     result = float(value)
     if not math.isfinite(result) or result < 0:
         return None
-    return result / 1000.0 if milliseconds else result
+    divisor = _UNIT_DIVISORS.get(unit or "")
+    return result / divisor if divisor else result
 
 
 def _mapping_items(value: Any):
@@ -40,7 +46,10 @@ def _metrics(value: Any) -> dict[str, float]:
         for name, aliases in METRIC_ALIASES.items():
             for key in aliases:
                 if key in mapping:
-                    number = _number(mapping[key], milliseconds=key.endswith("_ms"))
+                    unit = _FORCED_UNITS.get(key)
+                    if unit is None:
+                        unit = next((u for u in _UNIT_DIVISORS if key.endswith(u)), None)
+                    number = _number(mapping[key], unit=unit)
                     if number is not None:
                         result.setdefault(name, number)
                     break
