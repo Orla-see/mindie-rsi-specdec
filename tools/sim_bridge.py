@@ -73,7 +73,14 @@ def build_argv(candidate: dict, output_dir: str) -> list[str]:
 
 def main() -> int:
     payload = json.loads(sys.stdin.read() or "{}")
-    candidate = payload.get("candidate") or payload
+    sim_cfg = payload.get("simulation") if isinstance(payload.get("simulation"), dict) else {}
+    cand = payload.get("candidate") or {}
+    if isinstance(cand.get("config"), dict):
+        cand = {**cand["config"], **{k: v for k, v in cand.items() if k not in ("config", "status", "method")}}
+    candidate = {**sim_cfg, **cand}
+    for key, env in (("model_config", "SIM_MODEL_CONFIG"), ("chip_config", "SIM_CHIP"),
+                     ("topology_config", "SIM_TOPO")):
+        candidate.setdefault(key, os.environ.get(env, ""))
     if not isinstance(candidate, dict) or not candidate:
         json.dump({"status": "failed", "reason": "no_candidate"}, sys.stdout)
         return 1
